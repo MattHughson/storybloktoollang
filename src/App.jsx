@@ -4,7 +4,11 @@ import { FOLDER_ENTRIES } from './config.js';
 import { expectedLanguage, status, languageLabel } from './languages.js';
 import { editorUrl, reopen } from './navigate.js';
 
-const SPACE_ID = import.meta.env.VITE_SPACE_ID || '';
+// Space ID: env var (build-time) → URL param (set after OAuth callback) → editor context
+const SPACE_ID =
+  import.meta.env.VITE_SPACE_ID ||
+  new URLSearchParams(window.location.search).get('spaceId') ||
+  '';
 
 // --- small inline styles (no build-time CSS dependency) ---
 const s = {

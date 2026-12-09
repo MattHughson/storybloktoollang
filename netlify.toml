@@ -2,6 +2,23 @@
   command = "npm run build"
   publish = "dist"
 
+# OAuth endpoints — order matters: callback before the bare path
+[[redirects]]
+  from = "/api/connect/storyblok/callback"
+  to = "/.netlify/functions/auth-callback"
+  status = 200
+
+[[redirects]]
+  from = "/api/connect/storyblok"
+  to = "/.netlify/functions/auth-init"
+  status = 200
+
+# SPA fallback
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]
