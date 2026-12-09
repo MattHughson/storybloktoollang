@@ -4,10 +4,10 @@ import { FOLDER_ENTRIES } from './config.js';
 import { expectedLanguage, status, languageLabel } from './languages.js';
 import { editorUrl, reopen } from './navigate.js';
 
-// Space ID: env var (build-time) → URL param (set after OAuth callback) → editor context
+// Space ID: env var (build-time) → URL param from Storyblok (snake_case) → editor context
 const SPACE_ID =
   import.meta.env.VITE_SPACE_ID ||
-  new URLSearchParams(window.location.search).get('spaceId') ||
+  new URLSearchParams(window.location.search).get('space_id') ||
   '';
 
 // --- small inline styles (no build-time CSS dependency) ---
@@ -63,6 +63,8 @@ const s = {
     marginBottom: 6,
   },
 };
+
+const IS_FRAMED = window !== window.parent;
 
 export default function App() {
   const [ctx, setCtx] = useState(null);  // { story, language }
@@ -124,6 +126,14 @@ export default function App() {
 
   // --- Render states ---
 
+  if (!IS_FRAMED) {
+    return (
+      <div style={s.wrap}>
+        <div style={s.muted}>Open this from the Tools tab in the Visual Editor.</div>
+      </div>
+    );
+  }
+
   if (!ctx) {
     return (
       <div style={s.wrap}>
@@ -137,7 +147,7 @@ export default function App() {
   if (!story?.full_slug) {
     return (
       <div style={s.wrap}>
-        <div style={s.error}>
+        <div style={{ ...s.warn, borderColor: '#f87171', background: '#fef2f2' }}>
           Can't check language — story context is missing <code>full_slug</code>.
         </div>
         <button style={s.btn('secondary')} onClick={handleRecheck}>

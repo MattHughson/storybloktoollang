@@ -1,4 +1,5 @@
-const TOOL = 'language-guard';
+// Read the slug Storyblok passes in the URL — avoids hardcoding it.
+const TOOL = new URLSearchParams(window.location.search).get('slug') || 'toollang';
 const ORIGIN = 'https://app.storyblok.com';
 
 export function requestContext() {

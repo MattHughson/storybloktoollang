@@ -3,52 +3,91 @@ export const handler = async (event) => {
   const clientId = process.env.SB_CLIENT_ID;
   const clientSecret = process.env.SB_CLIENT_SECRET;
   const redirectUri = process.env.SB_REDIRECT_URI;
-  const appUrl = process.env.SB_APP_URL;
 
-  if (!clientId || !clientSecret || !redirectUri || !appUrl) {
+  console.log('[auth-callback] invoked', {
+    hasCode: !!code,
+    hasState: !!state,
+    space_id,
+    clientId: clientId ? `${clientId.slice(0, 6)}…` : 'MISSING',
+    redirectUri: redirectUri || 'MISSING',
+    cookieHeader: event.headers?.cookie ? 'present' : 'MISSING',
+  });
+
+  if (!clientId || !clientSecret || !redirectUri) {
+    console.error('[auth-callback] Missing env vars');
     return { statusCode: 500, body: 'Missing required environment variables' };
   }
 
-  // Parse the PKCE cookie set during initiation
+  if (!code) {
+    console.error('[auth-callback] No code in query params');
+    return { statusCode: 400, body: 'Missing authorization code' };
+  }
+
+  // Parse the PKCE cookie set during initiation.
   const cookies = parseCookies(event.headers?.cookie || '');
+  console.log('[auth-callback] cookies present:', Object.keys(cookies));
+
   let pkce = {};
   try {
     pkce = JSON.parse(decodeURIComponent(cookies.sb_pkce || '{}'));
-  } catch {
+  } catch (err) {
+    console.error('[auth-callback] Failed to parse sb_pkce cookie:', err.message);
     return { statusCode: 400, body: 'Invalid PKCE cookie' };
   }
 
-  if (!pkce.state || pkce.state !== state) {
+  if (!pkce.state) {
+    console.error('[auth-callback] sb_pkce cookie missing or empty');
+    return { statusCode: 400, body: 'PKCE cookie missing — the OAuth flow may have timed out. Please try again.' };
+  }
+
+  if (pkce.state !== state) {
+    console.error('[auth-callback] State mismatch', { expected: pkce.state, got: state });
     return { statusCode: 400, body: 'State mismatch — possible CSRF' };
   }
 
-  // Exchange the authorization code for a token
-  const tokenRes = await fetch('https://api.storyblok.com/oauth/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      code_verifier: pkce.codeVerifier,
-      client_id: clientId,
-      client_secret: clientSecret,
-      redirect_uri: redirectUri,
-    }),
-  });
-
-  if (!tokenRes.ok) {
-    const body = await tokenRes.text();
-    return { statusCode: 400, body: `Token exchange failed: ${body}` };
+  // Exchange the authorization code for a token.
+  console.log('[auth-callback] exchanging code for token…');
+  let tokenRes;
+  try {
+    tokenRes = await fetch('https://api.storyblok.com/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: pkce.codeVerifier,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+      }),
+    });
+  } catch (err) {
+    console.error('[auth-callback] Token fetch threw:', err.message);
+    return { statusCode: 500, body: `Token request failed: ${err.message}` };
   }
 
-  // Token acquired. We don't need it for read-only postMessage use,
-  // but completing the exchange is what unblocks the consent screen.
-  const redirectTo = `${appUrl}?spaceId=${encodeURIComponent(space_id || '')}`;
+  const tokenBody = await tokenRes.text();
+  console.log('[auth-callback] token endpoint status:', tokenRes.status, tokenBody.slice(0, 200));
+
+  if (!tokenRes.ok) {
+    console.error('[auth-callback] Token exchange failed:', tokenRes.status, tokenBody);
+    return { statusCode: 400, body: `Token exchange failed (${tokenRes.status}): ${tokenBody}` };
+  }
+
+  // Token exchange succeeded — Storyblok's backend now records the plugin as authorized
+  // for this space. Redirect back to the Storyblok editor so the tool loads in the sidebar
+  // without init_oauth=true.
+  const resolvedSpaceId = space_id || pkce.spaceId || '';
+  const editorUrl = resolvedSpaceId
+    ? `https://app.storyblok.com/#/me/spaces/${resolvedSpaceId}`
+    : 'https://app.storyblok.com';
+
+  console.log('[auth-callback] success, redirecting to editor:', editorUrl);
 
   return {
     statusCode: 302,
     headers: {
-      Location: redirectTo,
+      Location: editorUrl,
       'Set-Cookie': 'sb_pkce=; Path=/; Max-Age=0',
     },
     body: '',
@@ -56,6 +95,7 @@ export const handler = async (event) => {
 };
 
 function parseCookies(header) {
+  if (!header) return {};
   return Object.fromEntries(
     header.split(';')
       .map((c) => c.trim().split('='))
